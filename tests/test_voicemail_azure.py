@@ -1,4 +1,4 @@
-"""Voicemail detection always runs on the platform Azure OpenAI deployment, and an agent without one does not start."""
+"""Enabled voicemail detection uses the platform Azure OpenAI deployment."""
 
 from types import SimpleNamespace
 
@@ -9,7 +9,7 @@ from bolna.llms import AzureLLM
 
 
 def _agent():
-    return StreamingContextualAgent(SimpleNamespace(model="gpt-4.1-mini"))
+    return StreamingContextualAgent(SimpleNamespace(model="gpt-4.1-mini"), voicemail_enabled=True)
 
 
 def test_voicemail_runs_on_the_platform_azure_deployment(monkeypatch):
@@ -32,3 +32,11 @@ def test_without_an_azure_endpoint_the_agent_does_not_start(monkeypatch):
     monkeypatch.delenv("AZURE_OPENAI_ENDPOINT", raising=False)
     with pytest.raises(Exception):
         _agent()
+
+
+def test_disabled_voicemail_does_not_require_azure(monkeypatch):
+    monkeypatch.delenv("AZURE_OPENAI_BASE_URL", raising=False)
+    monkeypatch.delenv("AZURE_OPENAI_ENDPOINT", raising=False)
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    agent = StreamingContextualAgent(SimpleNamespace(model="groq/llama"))
+    assert agent.voicemail_llm is None

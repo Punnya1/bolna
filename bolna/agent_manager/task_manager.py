@@ -2787,7 +2787,11 @@ class TaskManager(BaseManager):
     def __get_agent_object(self, llm, agent_type, assistant_config=None):
         self.agent_type = agent_type
         if agent_type == "simple_llm_agent":
-            llm_agent = StreamingContextualAgent(llm)
+            llm_agent = StreamingContextualAgent(
+                llm,
+                completion_check_enabled=getattr(self, "use_llm_to_determine_hangup", False),
+                voicemail_enabled=getattr(getattr(self, "voicemail_handler", None), "enabled", False),
+            )
         elif agent_type == "graph_agent":
             logger.info("Setting up graph agent with rag-proxy-server support")
             llm_config = self.task_config["tools_config"]["llm_agent"].get("llm_config", {})
@@ -3542,6 +3546,9 @@ class TaskManager(BaseManager):
                         info = pending_by_turn[t_id]
                         msg = self._turn_msg_map.get(t_id)
                         full_text = (msg.get("content") or "") if msg else ""
+                        if getattr(self, "expressive_tags", False):
+                            # A duration proportion applies to speech, not to LLM control tags.
+                            full_text = self.__words_only(full_text)
 
                         # Sum total audio duration across ALL sequences for this turn
                         # (not just sequences with pending marks), so that fully-acked
@@ -3587,6 +3594,11 @@ class TaskManager(BaseManager):
             # TTS alignment drops characters, so its text only says how far playback got; the words come from the LLM text.
             if target_response_uid is not None and response_heard:
                 sent_text = self.sent_text_for_response(target_response_uid)
+                if getattr(self, "expressive_tags", False):
+                    # The recognizer/alignment reports spoken words; matching it against raw
+                    # tags can align to characters in a silent control and corrupt the cut.
+                    sent_text = self.__words_only(sent_text)
+                    response_heard = self.__words_only(response_heard)
                 # v3 sends "word " chunks; a trailing space would match past the word and trim it.
                 matched = [
                     block
@@ -5152,6 +5164,10 @@ class TaskManager(BaseManager):
         llm_first_text_ts = None
         llm_stream_end_ts = None
         llm_first_token_latency = None
+        # ``LLMStreamChunk.space_after_dropped`` describes the boundary after a chunk. The
+        # synthesizer needs the corresponding fact on the next chunk, where a held expression
+        # tag is reassembled.
+        llm_prefix_space_dropped = False
         synthesize = True
         if should_bypass_synth or self.turn_based_conversation:
             synthesize = False
@@ -5346,6 +5362,8 @@ class TaskManager(BaseManager):
                 data = llm_message.data
                 end_of_llm_stream = llm_message.end_of_stream
                 latency = llm_message.latency
+                meta_info["_llm_prefix_space_dropped"] = llm_prefix_space_dropped
+                llm_prefix_space_dropped = bool(getattr(llm_message, "space_after_dropped", False))
                 llm_stream_end_ts = time.time()
                 if llm_first_text_ts is None and isinstance(data, str) and data.strip():
                     llm_first_text_ts = llm_stream_end_ts

@@ -32,6 +32,7 @@ class DefaultOutputHandler:
         self.mark_event_meta_data = mark_event_meta_data
         self.sampling_rate = sampling_rate
         self.welcome_message_sent_ts = None
+        self.stream_sid = None
         self._closed = False
 
     def _playout_duration(self, audio, audio_format):
@@ -68,6 +69,10 @@ class DefaultOutputHandler:
 
     def get_provider(self):
         return self.io_provider
+
+    async def set_stream_sid(self, stream_id):
+        """Accept the stream ID from the shared live-call setup."""
+        self.stream_sid = stream_id
 
     def set_hangup_sent(self):
         self.is_last_hangup_chunk_sent = True

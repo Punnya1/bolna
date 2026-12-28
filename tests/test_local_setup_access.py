@@ -1,9 +1,10 @@
 import asyncio
 import importlib
+import json
 import sys
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 from urllib.parse import quote, urlencode
 from xml.etree import ElementTree
 
@@ -214,10 +215,29 @@ async def test_an_agent_id_that_is_not_a_uuid_is_refused(local_setup):
     assert await _websocket_answer(module.app, f"/chat/v1/not-an-agent?api_key={API_KEY}") == "websocket.close"
 
 
+async def test_plain_voice_is_scoped_to_one_local_call(local_setup, monkeypatch):
+    server, auth = local_setup["quickstart_server"], local_setup["local_auth"]
+    task = {"task_type": "conversation", "tools_config": {"synthesizer": {"expressive_tags": True}}}
+    redis = AsyncMock()
+    redis.get.return_value = json.dumps({"tasks": [task]})
+    manager = MagicMock()
+    monkeypatch.setattr(server, "redis_client", redis)
+    monkeypatch.setattr(server, "AssistantManager", manager)
+
+    local = f"/chat/v1/{AGENT_ID}?api_key={API_KEY}"
+    carrier = f"/chat/v1/{AGENT_ID}/{auth.stream_token(AGENT_ID)}"
+    for path in (local + "&plain=1", local, carrier + "?plain=1"):
+        assert await _websocket_answer(server.app, path) == "websocket.accept"
+
+    configs = [call.args[0]["tasks"][0]["tools_config"] for call in manager.call_args_list]
+    assert [cfg["synthesizer"]["expressive_tags"] for cfg in configs] == [False, True, True]
+    redis.set.assert_not_called()
+
+
 async def test_the_chat_websocket_opens_only_with_the_api_key_or_the_agents_stream_token(local_setup, monkeypatch):
     module, auth = local_setup["quickstart_server"], local_setup["local_auth"]
 
-    async def run_agent(agent_id, websocket):
+    async def run_agent(agent_id, websocket, local_audio=False):
         await websocket.accept()
         await websocket.close()
 

@@ -105,6 +105,7 @@ class DeepgramTranscriber(BaseTranscriber):
         self.process_interim_results = process_interim_results
         self.audio_frame_duration = 0.0
         self.connected_via_dashboard = kwargs.get("enforce_streaming", True)
+        self.local_raw_audio = kwargs.get("local_raw_audio", False)
         # Message states
         self.curr_message = ""
         self.finalized_transcript = ""
@@ -197,7 +198,7 @@ class DeepgramTranscriber(BaseTranscriber):
             self.sampling_rate = 16000
             self.audio_frame_duration = 0.256
 
-        elif not self.connected_via_dashboard:
+        elif self.local_raw_audio or not self.connected_via_dashboard:
             dg_params["encoding"] = "linear16"
             dg_params["sample_rate"] = 16000
             dg_params["channels"] = "1"
@@ -257,7 +258,7 @@ class DeepgramTranscriber(BaseTranscriber):
             self.sampling_rate = 16000
             self.audio_frame_duration = 0.256
 
-        elif not self.connected_via_dashboard:
+        elif self.local_raw_audio or not self.connected_via_dashboard:
             dg_params["encoding"] = "linear16"
             dg_params["sample_rate"] = 16000
 

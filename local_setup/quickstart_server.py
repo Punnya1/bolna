@@ -190,7 +190,7 @@ async def websocket_endpoint(agent_id: AgentId, websocket: WebSocket, api_key: s
     if not is_api_key(api_key):
         await websocket.close(code=1008)
         return
-    await run_agent(agent_id, websocket)
+    await run_agent(agent_id, websocket, local_audio=True)
 
 
 @app.websocket("/chat/v1/{agent_id}/{stream_token}")
@@ -202,7 +202,7 @@ async def telephony_stream_endpoint(agent_id: AgentId, stream_token: str, websoc
     await run_agent(agent_id, websocket)
 
 
-async def run_agent(agent_id: str, websocket: WebSocket):
+async def run_agent(agent_id: str, websocket: WebSocket, local_audio=False):
     logger.info("Connected to ws")
     await websocket.accept()
     active_websockets.append(websocket)
@@ -215,7 +215,15 @@ async def run_agent(agent_id: str, websocket: WebSocket):
         traceback.print_exc()
         raise HTTPException(status_code=404, detail="Agent not found")
 
-    assistant_manager = AssistantManager(agent_config, websocket, agent_id)
+    if local_audio and websocket.query_params.get("plain") == "1":
+        for task in agent_config["tasks"]:
+            synth = task["tools_config"].get("synthesizer")
+            if synth and task.get("task_type") == "conversation":
+                synth["expressive_tags"] = False
+                logger.info("Expressive tags disabled for this call")
+
+    audio_options = {"local_raw_audio": True, "use_mulaw": False} if local_audio else {}
+    assistant_manager = AssistantManager(agent_config, websocket, agent_id, **audio_options)
 
     try:
         async for index, task_output in assistant_manager.run(local=True):

@@ -13,17 +13,23 @@ logger = configure_logger(__name__)
 
 
 class StreamingContextualAgent(BaseAgent):
-    def __init__(self, llm):
+    def __init__(self, llm, completion_check_enabled=False, voicemail_enabled=False):
         super().__init__()
         self.llm = llm
-        self.conversation_completion_llm = OpenAiLLM(model=os.getenv("CHECK_FOR_COMPLETION_LLM", llm.model))
-        self.voicemail_llm = AzureLLM(
-            model=os.getenv("VOICEMAIL_DETECTION_LLM", "gpt-4.1-mini"),
-            base_url=os.getenv("AZURE_OPENAI_BASE_URL") or os.getenv("AZURE_OPENAI_ENDPOINT"),
+        self.conversation_completion_llm = (
+            OpenAiLLM(model=os.getenv("CHECK_FOR_COMPLETION_LLM", llm.model)) if completion_check_enabled else None
+        )
+        self.voicemail_llm = (
+            AzureLLM(
+                model=os.getenv("VOICEMAIL_DETECTION_LLM", "gpt-4.1-mini"),
+                base_url=os.getenv("AZURE_OPENAI_BASE_URL") or os.getenv("AZURE_OPENAI_ENDPOINT"),
+            ) if voicemail_enabled else None
         )
         self.history = [{"content": ""}]
 
     async def check_for_completion(self, messages, check_for_completion_prompt, meta_info=None):
+        if self.conversation_completion_llm is None:
+            raise RuntimeError("Completion checking is not enabled")
         try:
             prompt = [
                 {"role": "system", "content": check_for_completion_prompt},

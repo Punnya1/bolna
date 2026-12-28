@@ -480,7 +480,12 @@ class AzureLLM(OpenAICompatibleLLM):
                         delivered = delivered or bool(split[0].strip())
                         if accumulator:
                             accumulator.note_sent(split[0])
-                        yield LLMStreamChunk(data=split[0], end_of_stream=False, latency=latency_data)
+                        yield LLMStreamChunk(
+                            data=split[0],
+                            space_after_dropped=len(split) > 1,
+                            end_of_stream=False,
+                            latency=latency_data,
+                        )
                         buffer = split[1] if len(split) > 1 else ""
 
         if latency_data:

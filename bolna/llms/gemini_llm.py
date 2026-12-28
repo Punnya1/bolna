@@ -490,7 +490,12 @@ class GeminiLLM(BaseLLM):
                     if synthesize and len(buffer) >= self.buffer_size:
                         split = buffer.rsplit(" ", 1)
                         sent_after_call = sent_after_call or bool(_pending_fn_args and split[0].strip())
-                        yield LLMStreamChunk(data=split[0], end_of_stream=False, latency=latency_data)
+                        yield LLMStreamChunk(
+                            data=split[0],
+                            space_after_dropped=len(split) > 1,
+                            end_of_stream=False,
+                            latency=latency_data,
+                        )
                         buffer = split[1] if len(split) > 1 else ""
 
         except Exception as e:

@@ -54,6 +54,10 @@ class LLMStreamChunk(BaseModel):
     """Single chunk yielded from LLM generate_stream methods."""
 
     data: Any = None
+    # The buffered LLM wrappers split at a space then retain only the right side in their buffer.
+    # This tells the next audio chunk that one literal space belongs before it. It is deliberately
+    # separate from ``data``: a provider delta may instead split a word at an arbitrary character.
+    space_after_dropped: bool = False
     end_of_stream: bool = False
     latency: Optional[LatencyData] = None
     is_function_call: bool = False

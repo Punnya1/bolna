@@ -31,6 +31,13 @@ _TAG = re.compile(
 _SPACES = re.compile(r"[ \t]{2,}")
 _SPELLABLE = re.compile(r"[A-Za-z0-9@._-]+")
 _BREAK_TIME = re.compile(r"time\s*=\s*[\"']?\s*(\d+(?:\.\d+)?)\s*(ms|s)?", re.IGNORECASE)
+_SPLIT_TAG_SEPARATORS = (
+    # The regular LLM stream splits on and drops a space, while a network chunk may split inside the same word.
+    # Restore only structural spaces the tag grammar needs after those pieces are concatenated.
+    (re.compile(r"(<\s*break)(?=time\s*=)", re.IGNORECASE), r"\1 "),
+    (re.compile(r"(<\s*(?:speed|volume))(?=ratio\s*=)", re.IGNORECASE), r"\1 "),
+    (re.compile(r"(\[\[\s*pause)(?=\d)", re.IGNORECASE), r"\1 "),
+)
 
 
 @dataclass(frozen=True)
@@ -138,6 +145,18 @@ _LONGEST_PAUSE_MS = 60_000  # far beyond any voice's range; it only keeps a huge
 def _pause_ms(value, unit):
     ms = value * 1000 if (unit or "").lower() == "s" else value
     return int(min(ms, _LONGEST_PAUSE_MS))
+
+
+def restore_split_tag_separators(text):
+    """Restore grammar-only spaces lost at an LLM word-boundary split.
+
+    Held tags are otherwise joined exactly: an arbitrary stream split in ``[[pa``/``use`` or
+    ``BK48``/``217`` must not acquire a false space. These three repairs cover the supported
+    provider/neutral forms whose syntax requires a space before a following number or attribute.
+    """
+    for pattern, replacement in _SPLIT_TAG_SEPARATORS:
+        text = pattern.sub(replacement, text)
+    return text
 
 
 def is_expressive_word(text):
@@ -545,7 +564,8 @@ def prompt_guide(caps):
         example = "Your booking is confirmed. [[pause 400]] Please carry your ID card."
     return (
         "Your replies are spoken by a voice that understands these tags. A tag changes how your words sound and "
-        "is never read out. Use them wherever they fit, so you sound natural instead of flat:\n"
+        "is never read out. Prioritize two moments: a recovery after a delay/mistake, and a detail the caller must "
+        "write down. Most replies need none:\n"
         + "".join(f"- {line}\n" for line in lines)
         + f"Example: {example}\n"
         "Write exactly the words you would say without tags: a tag never adds, removes or rewords anything. "

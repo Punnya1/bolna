@@ -4,7 +4,6 @@ import websockets
 import logging
 import base64
 import json
-import wave
 import time
 import argparse
 import sounddevice as sd
@@ -15,10 +14,9 @@ import queue
 from urllib.parse import quote
 
 load_dotenv()
-# Argument parsing
-parser = argparse.ArgumentParser(description="Client for WebSocket communication")
 
 audio_queue = queue.Queue()
+pending_audio = np.empty(0, dtype=np.int16)
 
 # Set up logging
 logging.basicConfig(level=logging.INFO)
@@ -43,11 +41,13 @@ uri = f"{server_url}/chat/v1/{assistant_id}?api_key={quote(os.getenv('LOCAL_SETU
 
 # Audio queue to store audio frames
 input_queue = asyncio.Queue()
+input_loop = None
 
 
 # Callback function to add audio frames to the queue
 def _callback(input_data, frame_count, time_info, status_flags):
-    input_queue.put_nowait(input_data)
+    if input_loop is not None:
+        input_loop.call_soon_threadsafe(input_queue.put_nowait, input_data)
     logging.debug(f"Audio frame added to the queue")
     return (input_data, pyaudio.paContinue)
 
@@ -59,13 +59,14 @@ async def microphone():
         format=format, channels=channels, rate=rate, input=True, frames_per_buffer=chunk, stream_callback=_callback
     )
 
-    stream.start_stream()
-    print("Listening")
-    while stream.is_active():
-        await asyncio.sleep(0.1)
-
-    stream.stop_stream()
-    stream.close()
+    try:
+        stream.start_stream()
+        print("Listening")
+        while stream.is_active():
+            await asyncio.sleep(0.1)
+    finally:
+        stream.stop_stream()
+        stream.close()
 
 
 async def emitter(ws):
@@ -81,18 +82,19 @@ async def emitter(ws):
 
 
 def audio_callback(outdata, frames, time, status):
-
-    try:
-        data = audio_queue.get_nowait()
-        data = data.reshape(-1, 1)
-    except queue.Empty:
-        outdata.fill(0)
-    else:
-        if len(data) < len(outdata):
-            outdata[: len(data)] = data
-            outdata[len(data) :] = 0
-        else:
-            outdata[:] = data
+    global pending_audio
+    outdata.fill(0)
+    written = 0
+    while written < len(outdata):
+        if not len(pending_audio):
+            try:
+                pending_audio = audio_queue.get_nowait()
+            except queue.Empty:
+                break
+        count = min(len(pending_audio), len(outdata) - written)
+        outdata[written:written + count, 0] = pending_audio[:count]
+        pending_audio = pending_audio[count:]
+        written += count
 
 
 def start_audio_stream():
@@ -134,26 +136,28 @@ async def receiver(ws):
 
             if response["type"] == "clear":
                 logging.info(f"Got interrupt message and clearing chunks\n\n\n")
-                if len(chunks) > 0:
-                    logging.info("Stopping the current frame")
-                    chunks.clear()
-                    play_audio_task.cancel()
-                    await asyncio.sleep(0)  # Yield control to allow task cancellation to complete
-                    play_audio_task = asyncio.create_task(play_audio())
+                chunks.clear()
+                while True:
+                    try:
+                        audio_queue.get_nowait()
+                    except queue.Empty:
+                        break
                 continue
-            if response["data"] is None:
+            if response.get("type") != "audio" or response.get("data") is None:
                 continue
             b64_audio = response["data"]
             chunks.append(b64_audio)
 
+        except websockets.exceptions.ConnectionClosed:
+            raise
         except Exception as e:
             logging.error(e)
 
 
-stream = start_audio_stream()
-
-
-async def main():
+async def main(plain=False):
+    global play_audio_task, input_loop
+    input_loop = asyncio.get_running_loop()
+    stream = start_audio_stream()
     api_key = os.getenv("BOLNA_API_KEY", None)
     if api_key is not None:
         headers = {
@@ -161,13 +165,29 @@ async def main():
         }
     else:
         headers = None
-    async with websockets.connect(uri, open_timeout=None, extra_headers=headers) as ws:
-        global play_audio_task
-        tasks = [microphone(), emitter(ws), receiver(ws)]
-        play_audio_task = asyncio.create_task(play_audio())
-        await asyncio.gather(*tasks)
+    try:
+        call_uri = uri + "&plain=1" if plain else uri
+        async with websockets.connect(call_uri, open_timeout=None, additional_headers=headers) as ws:
+            tasks = [asyncio.create_task(coro) for coro in (microphone(), emitter(ws), receiver(ws), play_audio())]
+            play_audio_task = tasks[-1]
+            try:
+                done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+                for task in done:
+                    task.result()
+            except websockets.exceptions.ConnectionClosedOK:
+                logging.info("Server closed the connection")
+            finally:
+                for task in tasks:
+                    task.cancel()
+                await asyncio.gather(*tasks, return_exceptions=True)
+    finally:
+        input_loop = None
+        stream.stop()
+        stream.close()
+        audio.terminate()
 
 
-print("Starting with the loop")
-# Run the asyncio event loop
-asyncio.run(main())
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="Start a local voice call")
+    parser.add_argument("--plain", action="store_true", help="Disable expressive tags for this call only")
+    asyncio.run(main(plain=parser.parse_args().plain))

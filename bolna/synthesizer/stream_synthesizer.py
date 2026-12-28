@@ -175,6 +175,8 @@ class StreamSynthesizer(BaseSynthesizer):
     async def _push_stream(self, message):
         meta_info = message.get("meta_info")
         text = message.get("data")
+        # Private transport metadata, consumed here rather than passed on to the voice/output.
+        prefix_space_dropped = bool(meta_info.pop("_llm_prefix_space_dropped", False))
         self.current_text = text
         self.synthesized_characters += len(text) if text else 0
         self.meta_info = copy.deepcopy(meta_info)
@@ -191,7 +193,9 @@ class StreamSynthesizer(BaseSynthesizer):
         end_of_llm_stream = meta_info.get("end_of_llm_stream", False)
         if self.expressive_tags:
             piece = text or ""
-            text, spoken = self._expressive_text(piece, meta_info.get("sequence_id"), end_of_llm_stream)
+            text, spoken = self._expressive_text(
+                piece, meta_info.get("sequence_id"), end_of_llm_stream, prefix_space_dropped
+            )
             # Billing and the end-of-turn match follow the words the voice speaks, not the tags.
             self.synthesized_characters += len(spoken) - len(piece)
             self.current_sequence_chars += len(spoken) - len(piece)
@@ -204,13 +208,17 @@ class StreamSynthesizer(BaseSynthesizer):
         )
         self.text_queue.append(meta_info)
 
-    def _expressive_text(self, piece, sequence_id, end_of_stream):
+    def _expressive_text(self, piece, sequence_id, end_of_stream, prefix_space_dropped=False):
         """(text for the voice, words it speaks): the piece with its expressive tags in this voice's own syntax, and
         every tag it can't perform removed.
 
-        A tag the piece ends inside waits for the next piece of the same reply; a new reply drops it."""
+        A tag the piece ends inside waits for the next piece of the same reply; a new reply drops it. The explicit
+        boundary bit preserves a word separator the LLM wrapper dropped, while arbitrary provider cuts stay exact."""
         held, held_sequence = self._held_tag
-        text = f"{held} {piece}" if held and held_sequence == sequence_id else piece  # the LLM cut dropped one space
+        if held and held_sequence == sequence_id:
+            text = expression_tags.restore_split_tag_separators(f"{held}{' ' if prefix_space_dropped else ''}{piece}")
+        else:
+            text = piece
         reply = (sequence_id, self.current_turn_start_time)  # canned messages share a sequence_id but not a turn
         if self._pause_budget[0] != reply:
             self._pause_budget = (reply, expression_tags.MAX_PAUSES_PER_REPLY, False)

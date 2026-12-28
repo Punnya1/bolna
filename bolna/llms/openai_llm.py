@@ -520,7 +520,12 @@ class OpenAiLLM(OpenAICompatibleLLM):
                         split = buffer.rsplit(" ", 1)
                         if accumulator:
                             accumulator.note_sent(split[0])
-                        yield LLMStreamChunk(data=split[0], end_of_stream=False, latency=latency_data)
+                        yield LLMStreamChunk(
+                            data=split[0],
+                            space_after_dropped=len(split) > 1,
+                            end_of_stream=False,
+                            latency=latency_data,
+                        )
                         buffer = split[1] if len(split) > 1 else ""
 
         if latency_data:
@@ -784,7 +789,12 @@ class OpenAiLLM(OpenAICompatibleLLM):
                     if synthesize and len(buffer) >= self.buffer_size:
                         split = buffer.rsplit(" ", 1)
                         sent_after_call = sent_after_call or bool(func_call_args and split[0].strip())
-                        yield LLMStreamChunk(data=split[0], end_of_stream=False, latency=latency_data)
+                        yield LLMStreamChunk(
+                            data=split[0],
+                            space_after_dropped=len(split) > 1,
+                            end_of_stream=False,
+                            latency=latency_data,
+                        )
                         buffer = split[1] if len(split) > 1 else ""
 
                 elif evt_type == ResponseStreamEvent.REASONING_SUMMARY_TEXT_DELTA:
